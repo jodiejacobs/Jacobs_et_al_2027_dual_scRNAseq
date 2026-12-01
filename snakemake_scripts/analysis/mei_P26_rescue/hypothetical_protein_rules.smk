@@ -5,6 +5,8 @@
 #   ColabFold + Foldseek          structure and structural homology, hits only
 #   21_hypo_context.py  neighbouring genes, mobile-element / co-up neighbours
 #   23_hypo_t4seeker.py T4Seeker T4SE score for the whole wMel proteome (scaler is fit on the input set)
+#   25-26_hypo_af_*.py  ColabFold complexes for one focus protein (homodimer, T4SS/IS/host partners,
+#                       shuffled and unrelated controls) -> hypo_af_all (GPU, not in hypo_all)
 #   22_hypo_merge.py    one evidence table (also pulls rescue_secretion's class and euk_domain,
 #                       C-terminal charge features and external T4SE predictor tables)
 #
@@ -258,4 +260,89 @@ rule hypo_merge:
             --scores_dir {input.scores} --context {input.context} \\
             --foldseek {params.fs} --t4se {params.t4se} \\
             --proteome_faa {input.proteome} --out {output}
+        """
+
+
+# ---------------------------------------------------------------------------
+# AlphaFold complexes for one focus protein (target: hypo_af_all; runs on GPU)
+#   homodimer, T4SS (VirD4/VirB) and mobile-element-neighbour partners, optional host
+#   proteins (hypo_af_host_fasta), each with a shuffled control, plus unrelated wMel proteins.
+#   Output: alphafold_complexes/complex_scores.tsv. Re-running resumes: ColabFold skips
+#   finished complexes. Only the focus's own monomer model is needed from earlier rules.
+# ---------------------------------------------------------------------------
+AF_FOCUS = config.get("hypo_af_focus", "WD_RS04565")
+AF_DIR = f"{HYPO_DIR}/alphafold_complexes"
+
+rule hypo_af_all:
+    input:
+        f"{AF_DIR}/complex_scores.tsv",
+        f"{AF_DIR}/monomer_plddt.tsv",
+
+rule hypo_af_build:
+    input:
+        faa = rules.hypo_proteome_faa.output,
+        context = rules.hypo_context.output,
+    output:
+        fasta = f"{AF_DIR}/complexes.fasta",
+        manifest = f"{AF_DIR}/manifest.tsv",
+    params:
+        gtf = WMEL_GFF, focus = AF_FOCUS,
+        regex = config.get("hypo_af_partner_regex", "VirD4|VirB|type IV secretion|type IV coupling"),
+        extra = ",".join(config.get("hypo_af_extra_partners") or []),
+        host = f"--host_fasta {config['hypo_af_host_fasta']}" if config.get("hypo_af_host_fasta") else "",
+        n_unrel = config.get("hypo_af_n_unrelated", 5),
+    log: "logs/rescue/hypo_af_build.log"
+    resources: slurm_partition = "medium", mem_mb = 4000, runtime = hms_to_minutes("0:10:00")
+    shell:
+        """
+        exec > {log} 2>&1
+        {CONDA_SH}
+        conda activate {SCANPY_ENV}
+        {SCANPY_ENV}/bin/python {RESCUE_SCRIPTS}/25_hypo_af_build.py --gtf {params.gtf} \\
+            --proteome_faa {input.faa} --context {input.context} --focus {params.focus} \\
+            --partner_regex "{params.regex}" --extra_partners "{params.extra}" {params.host} \\
+            --n_unrelated {params.n_unrel} --out_fasta {output.fasta} --out_tsv {output.manifest}
+        """
+
+# A flag file, not a directory output: Snakemake deletes declared outputs of a failed job,
+# which would throw away the complexes that finished.
+rule hypo_af_multimer:
+    input: rules.hypo_af_build.output.fasta
+    output: f"{AF_DIR}/multimer.done"
+    params:
+        bin = config.get("colabfold_bin", "colabfold_batch"),
+        extra = config.get("hypo_af_extra", "--num-seeds 3 --num-recycle 6"),
+        raw = f"{AF_DIR}/raw",
+    log: "logs/rescue/hypo_af_multimer.log"
+    resources:
+        slurm_partition = config.get("colabfold_partition", "gpu"),
+        slurm_extra = "'--gres=gpu:1'",
+        mem_mb = 64000, runtime = hms_to_minutes(config.get("hypo_af_runtime", "12:00:00"))
+    shell:
+        """
+        exec > {log} 2>&1
+        mkdir -p {params.raw}
+        {params.bin} {params.extra} {input} {params.raw}
+        touch {output}
+        """
+
+rule hypo_af_score:
+    input:
+        done = rules.hypo_af_multimer.output,
+        manifest = rules.hypo_af_build.output.manifest,
+        monomer = rules.hypo_colabfold.output.scores,
+    output:
+        scores = f"{AF_DIR}/complex_scores.tsv",
+        monomer = f"{AF_DIR}/monomer_plddt.tsv",
+    params: raw = f"{AF_DIR}/raw", focus = AF_FOCUS
+    log: "logs/rescue/hypo_af_score.log"
+    resources: slurm_partition = "medium", mem_mb = 8000, runtime = hms_to_minutes("0:20:00")
+    shell:
+        """
+        exec > {log} 2>&1
+        {CONDA_SH}
+        conda activate {SCANPY_ENV}
+        {SCANPY_ENV}/bin/python {RESCUE_SCRIPTS}/26_hypo_af_score.py --manifest {input.manifest} \\
+            --raw {params.raw} --monomer_json {input.monomer}/{params.focus}.json \\
+            --out {output.scores} --out_monomer {output.monomer}
         """

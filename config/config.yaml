@@ -193,4 +193,11 @@ hypo_foldseek_sens: 9.5      # foldseek -s (default 9.5 is already max; lower = 
 hypo_foldseek_max_seqs: 1000
 t4seeker_dir: ""             # git clone https://github.com/lijingtju/T4Seeker.git <here>; fill in the path
 t4seeker_env: "/private/groups/russelllab/jodie/miniforge3/envs/t4seeker"   # config/envs/t4seeker_env.yml
+hypo_af_focus: "WD_RS04565"          # locus tag; must be a hit (its monomer model is reused)
+hypo_af_partner_regex: "VirD4|VirB|type IV secretion|type IV coupling"   # wMel products tried as partners
+hypo_af_extra_partners: []           # more wMel locus tags, e.g. ["WD_RS07400"]
+hypo_af_host_fasta: ""               # optional FASTA of Drosophila proteins to test as partners
+hypo_af_n_unrelated: 5               # random wMel proteins as an iptm background
+hypo_af_extra: "--num-seeds 3 --num-recycle 6"
+hypo_af_runtime: "12:00:00"
 hypo_t4se_tables: {}        # T4SE predictor results, name: TSV with locus_tag + score/call columns, e.g. {bastion4: results/rescue/hypothetical/t4se/bastion4.tsv}
