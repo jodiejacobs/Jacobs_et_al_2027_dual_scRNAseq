@@ -24,6 +24,7 @@ CONDA_SH = "source /private/groups/russelllab/jodie/miniforge3/etc/profile.d/con
 rule hypo_all:
     input:
         f"{HYPO_DIR}/hypothetical_evidence.tsv",
+        f"{HYPO_DIR}/hits_cds.fna",
 
 # wMel proteome keyed by locus tag (headers cut to the locus tag so the annotation
 # tools return it unchanged).
@@ -190,6 +191,27 @@ rule hypo_t4seeker:
         conda activate {params.env}
         export OMP_NUM_THREADS={threads}
         python {RESCUE_SCRIPTS}/23_hypo_t4seeker.py --repo {params.repo} --fasta {input} --out {output}
+        """
+
+# Nucleotide CDS (strand-corrected, with stop) for the hits and for the whole wMel proteome.
+rule hypo_cds_fna:
+    input:
+        hits = rules.hypo_select.output.hits,
+    output:
+        hits = f"{HYPO_DIR}/hits_cds.fna",
+        allcds = f"{HYPO_DIR}/wmel_cds.fna",
+    params: gtf = WMEL_GFF, genome = config["wmel_genome"]
+    log: "logs/rescue/hypo_cds_fna.log"
+    resources: slurm_partition = "medium", mem_mb = 4000, runtime = hms_to_minutes("0:10:00")
+    shell:
+        """
+        exec > {log} 2>&1
+        {CONDA_SH}
+        conda activate {SCANPY_ENV}
+        {SCANPY_ENV}/bin/python {RESCUE_SCRIPTS}/24_hypo_cds_fna.py --gtf {params.gtf} \\
+            --genome {params.genome} --loci {input.hits} --out {output.hits}
+        {SCANPY_ENV}/bin/python {RESCUE_SCRIPTS}/24_hypo_cds_fna.py --gtf {params.gtf} \\
+            --genome {params.genome} --out {output.allcds}
         """
 
 rule hypo_context:
